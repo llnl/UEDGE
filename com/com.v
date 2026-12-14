@@ -507,6 +507,7 @@ ttimpjf    real            /0./   # time spent in Jac. eval. for impurities
 ttmatfac   real            /0./   # time spent in factoring Jacobian
 ttmatsol   real            /0./   # time spent in backsolve for using Jacobian
 ttjstor    real            /0./   # time spent in storing Jacobian
+jaccount   integer         /0/    # own counter: number of Jacobian builds (jac_calc calls)
 ttjrnorm   real            /0./   # time spent in row normalization
 ttjreorder real            /0./   # time spent in row and column reordering
 ttimpc     real	           /0./	  # time spent in impurity calculations

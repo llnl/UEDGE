@@ -8756,6 +8756,7 @@ c ... Count Jacobian evaluations, both for total and for this case
 
 c ... Accumulate cpu time spent here.
       if (istimingon .eq. 1) ttjstor = ttjstor + gettime(sec4) - tsjstor
+      jaccount = jaccount + 1
       return
       end
 c-----------------------------------------------------------------------

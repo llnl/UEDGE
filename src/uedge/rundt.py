@@ -556,8 +556,8 @@ class UeRun():
                 if (bbb.dt_tot>=t_stop  or  self.fnrm_old<ftol_min):
                     print('')
                     self.message('SUCCESS: ' + 'fnrm < bbb.ftol'\
-                        *(self.fnrm_old<ftol_min) + \
-                        'dt_tot >= t_stop'*(bbb.dt_tot >= t_stop), pad='**', 
+                        *int(self.fnrm_old<ftol_min) + \
+                        'dt_tot >= t_stop'*int(bbb.dt_tot >= t_stop), pad='**',
                         separator='*')
                     print('Total runtime: {}'.format(timedelta(
                         seconds=round(time()-self.tstart))))
@@ -643,7 +643,7 @@ class UeRun():
 #           ipt = bbb.idxte[nx-1,com.iysptrx] #note: ipt is local, 
 #               # bbb.ipt global
         bbb.dtphi = rdtphidtr*bbb.dtreal
-        svrpkg=bbb.svrpkg.tostring().strip()
+        svrpkg=bbb.svrpkg.tobytes().strip()   # session #8: tostring() removed in NumPy 2
         bbb.ylodt = bbb.yl
         self.fnrm_old = calc_fnrm()
         if initjac is True: 
