@@ -3262,6 +3262,11 @@ convsr_vo(i,j,yl:real)                           subroutine
 convsr_aux(i,j)                          subroutine
 	# in i
 	# in j
+set_dt(neq:integer,yl:real,f0:real)	subroutine
+	# in  neq      total number of variables
+	# in  yl(*)    state at the start of the time step (sets ylodt-based dtuse)
+	# out f0(*)    scratch: RHS evaluated at yl (set_dt calls rhsnk)
+	# sets dtuse (per variable) from dtreal and model_dt; exposed for the external solver (session 26)
 pandf(i,j,neq:integer,t:real,yl:real,yldot:real) subroutine
 	# in i   polodial index for perturbed variable
 	# in j   radial index for perturbed vars for Jacobian calc (-1 for full RHS)
