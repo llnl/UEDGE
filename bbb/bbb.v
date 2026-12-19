@@ -3282,6 +3282,20 @@ pandf1(i,j,ieq,neq:integer,t:real,yl:real,yldot:real) 	subroutine
 	# in  t          present physical time
 	# in  yl(*)      vector of unknowns
 	# inout yldot(*) RHS of ODE solver or RHS=0 for Newtown solver (NKSOL)
+jac_calc_interface(neq:integer,t:real,yl:real,yldot00:real,ml:integer,mu:integer,wk:real,nnzmx:integer,jac:real,ja:integer,ia:integer)   subroutine
+		# Jacobian of the RHS as nksol builds it (jac_calc_interface -> jac_calc in oderhs.m), exposed for the
+		# external solver (ext-solver-support, 18 Dec 2026; suggested by A. Holm, 9 Dec 2026).
+		# Caller must first set yl(neq+1) = 1 and call pandf (or rhsnk) at yl, as nksol does; yldot00 is that RHS.
+		# in  neq        total number of variables
+		# in  t          physical time (0 as nksol passes it)
+		# in  yl(*)      state, with yl(neq+1) = 1 for the Jacobian flag
+		# in  yldot00(*) RHS at yl
+		# in  ml, mu     lower and upper bandwidths (lbw, ubw)
+		# in  wk(neq)    work array
+		# in  nnzmx      size of jac, ja
+		# out jac(nnzmx) nonzero Jacobian values
+		# out ja(nnzmx)  column indices (index base as in jac_calc; not yet checked)
+		# out ia(neq+1)  row pointers (index base as in jac_calc; not yet checked)
 bouncon(neq:integer,yl:real,yldot:real)          subroutine
 	# Updates RHS (yldot) for boundary cells
 	# in    neq        number of equations
