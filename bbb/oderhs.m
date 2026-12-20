@@ -12319,13 +12319,22 @@ c ... Output arguments:
       integer ia(neq+1)   # pointers to beginning of each row in jac,ja
 
       Use(ParallelEval)   # ParallelJac
+      Use(Timing)         # ttnkjac
+
+c ... Timing of the Jacobian builds made by nksol (added 19 Dec 2026 for the external solver study)
+      real dtsc
+      integer jcnt0, jrate0, jcnt1, jrate1
 
 c!omp  if (ParallelJac.eq.1) then
 c!omp    call jac_calc_parallel (neq, t, yl, yldot00, ml, mu, wk,
 c!omp.             nnzmx, jac, ja, ia)
 c!omp  else
+         call system_clock(jcnt0, jrate0)
          call jac_calc (neq, t, yl, yldot00, ml, mu, wk,
      .               nnzmx, jac, ja, ia)
+         call system_clock(jcnt1, jrate1)
+         dtsc = real(jcnt1 - jcnt0) / real(jrate1)
+         ttnkjac = ttnkjac + dtsc
 c!omp  endif
        end subroutine jac_calc_interface
 

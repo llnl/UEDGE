@@ -504,6 +504,7 @@ ttotfe     real            /0./   # time spent in full f evaluation (pandf)
 ttimpfe    real            /0./   # time spent in full f eval. for impurities
 ttotjf     real            /0./   # time spent in Jacobian f evaluation (pandf)
 ttimpjf    real            /0./   # time spent in Jac. eval. for impurities
+ttnkjac    real            /0./   # time spent in Jacobian builds made by nksol (jac_calc_interface), added 19 Dec 2026
 ttmatfac   real            /0./   # time spent in factoring Jacobian
 ttmatsol   real            /0./   # time spent in backsolve for using Jacobian
 ttjstor    real            /0./   # time spent in storing Jacobian
