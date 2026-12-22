@@ -92,11 +92,21 @@ c ****Function gettime ******************
 
       real(Size4) function gettime(clk)
       real(Size4) clk, rcount, rrate
-      integer count, rate
+      integer(kind=8) count, rate, count0
+      logical first
+      save count0, first
+      data first /.true./
       gettime = 0
       call system_clock(count, rate)
       if (rate .ne. 0) then
-         rcount = count
+c ...    Seconds since the first call. The raw clock is ~1.8e9 s since the
+c ...    epoch, and a REAL(Size4) holds only ~128 s there, so 0.3 s intervals
+c ...    were lost (fixed 21 Dec 2026). Callers only use differences.
+         if (first) then
+            count0 = count
+            first = .false.
+         endif
+         rcount = count - count0
          rrate = rate
          gettime = rcount / rrate
       endif
