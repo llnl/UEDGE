@@ -6622,6 +6622,13 @@ c_mpi      integer ireturn
 c_mpi      integer(int4) :: ierr, myfoo
       data icall/0/
 
+c     isextexmain = 1 (24 Dec 2026): the external Python step uedge_ext.ext_exmain() replaces the whole body
+c     below (prelims, allocate, uedriv, gridseq). The bridge is ext_exmain_c in bbb/exmain.c.
+      if (isextexmain .eq. 1) then
+         call ext_exmain_c(iterm)
+         return
+      endif
+
       call exmain_prelims
 
 c=======================================================================

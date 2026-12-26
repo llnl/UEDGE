@@ -140,4 +140,35 @@ void exmain_() {
 #endif
 }
 
+/* ---------------------------------------------------------------------------------------------------------
+   isextexmain = 1 (24 Dec 2026): exmain_f calls this bridge instead of its own step. It calls
+   uedge_ext.ext_exmain() (the external Python step, in the uedge_ext package), which returns bbb.iterm
+   (1 accepted, 0 failed); -1 on a Python error. Without FORTHON this is a stub that reports failure.
+   --------------------------------------------------------------------------------------------------------- */
+#if defined(FC_FUNC)
+void FC_FUNC(ext_exmain_c, EXT_EXMAIN_C)(int *iterm)
+#else
+void ext_exmain_c_(int *iterm)
+#endif
+{
+#ifdef FORTHON
+   PyObject *mod, *fn, *res;
+   long val;
+   mod = PyImport_ImportModule("uedge.uedge_ext");
+   if (mod == NULL) { PyErr_Print(); *iterm = -1; return; }
+   fn = PyObject_GetAttrString(mod, "ext_exmain");
+   Py_DECREF(mod);
+   if (fn == NULL) { PyErr_Print(); *iterm = -1; return; }
+   res = PyObject_CallObject(fn, NULL);
+   Py_DECREF(fn);
+   if (res == NULL) { PyErr_Print(); *iterm = -1; return; }
+   val = PyLong_AsLong(res);
+   Py_DECREF(res);
+   if (val == -1 && PyErr_Occurred()) { PyErr_Print(); val = -1; }
+   *iterm = (int) val;
+#else
+   *iterm = 0;
+#endif
+}
+
 

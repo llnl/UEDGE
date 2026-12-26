@@ -589,6 +589,15 @@ class UeRun():
             bbb.pandf1 (-1, -1, 0, bbb.neq, 1., bbb.yl, bbb.yldot)
             return sum((bbb.yldot[:bbb.neq-1]*bbb.sfscal[:bbb.neq-1])**2)**0.5
  
+        def store_due():
+            ''' Stores the time-slice when the simulation time has passed it. Called after every accepted step, so
+            slices are also stored on outer-loop steps and on the step that reaches t_stop (24 Dec 2026). '''
+            nonlocal dt_stor
+            if bbb.dt_tot >= dt_stor[0]:
+                while bbb.dt_tot >= dt_stor[0]:
+                    dt_stor = dt_stor[1:]
+                self.store_timeslice()
+
         ''' TIME-SLICING SETUP '''
         if tsnapshot is None:
             if storedist == 'lin':
@@ -713,7 +722,10 @@ class UeRun():
                     self.classvars['ii1'].append(ii1)
                     self.classvars['ii2'].append(ii2)
                 if issuccess(self, t_stop, ftol_min, savefname):
+                    store_due()          # store the slice at the end of the span (24 Dec 2026)
                     return
+                if bbb.iterm == 1:
+                    store_due()          # slices passed on outer-loop steps (24 Dec 2026)
             bbb.icntnunk = 2
             bbb.isdtsfscal = 0
             # NOTE: experomental functionality
@@ -734,6 +746,7 @@ class UeRun():
                         self.classvars['ii1'].append(ii1)
                         self.classvars['ii2'].append(ii2)
                     if issuccess(self, t_stop, ftol_min, savefname):
+                        store_due()      # slice at the end of the span (24 Dec 2026)
                         return
                     self.message("Total time = {:.4E}; Timestep = {:.4E}".format(\
                         bbb.dt_tot-bbb.dtreal,bbb.dtreal), nseparator=0, 

@@ -177,6 +177,7 @@ ineudif   integer  /2/  +input
 		       #otherwise, old case has ug=ui (strong cx coupling)
 thetar    real    /0./  +input #rotate (R,Z) coordinates by angle theta (degrees)
 isbcwdt   integer /0/   +solver #include dtreal in B.C. if isbcwdt=1
+isextexmain integer /0/  +input #used by the Python bbb.exmain(): 1 calls uedge_ext.ext_exmain(); 0 calls bbb.orig_exmain() (24 Dec 2026)
 ishosor   integer /0/   +input #if=1, integrate hydr. sources over cell; full RHS only
 iseesorave real   /0./  +input #cell ave factor; 0 ctr only; 1 5 pt ave elec eng sors
 ispsorave real    /0./  +input #cell ave factor; 0 ctr only; 1 5 pt ave of psorg,psor,etc.
@@ -3296,7 +3297,19 @@ jac_calc_interface(neq:integer,t:real,yl:real,yldot00:real,ml:integer,mu:integer
 		# out jac(nnzmx) nonzero Jacobian values
 		# out ja(nnzmx)  column indices (index base as in jac_calc; not yet checked)
 		# out ia(neq+1)  row pointers (index base as in jac_calc; not yet checked)
-bouncon(neq:integer,yl:real,yldot:real)          subroutine
+sfsetnk(neq:integer,yl:real,su:real,sf:real)   subroutine
+		# Row scaling sf for nksol, as odesolve.m calls it when icntnunk = 0 and isdtsfscal = 0 (exposed for the
+		# external solver, 24 Dec 2026, by Maxim's decision). Calls rhsnk and jac_calc_interface at yl (sets
+		# yl(neq+1) = 1 then -1), column-scales the Jacobian in place, and sets nufak0 and ydt_max0.
+		# in    neq        total number of variables
+		# in    yl(*)      state; yl(neq+1) is set and reset by the routine
+		# in    su(neq)    column scale factors (suscal)
+		# out   sf(neq)    row scaling (sfscal)
+idalg()                                          subroutine
+		# Sets iseqalg(neq) to 1 for the algebraic equations (boundary.m), as uedriv does each step
+		# (odesolve.m line 155). Exposed for the external solver (24 Dec 2026, by Maxim's decision).
+		# iseqalg is read in the residual (oderhs.m), so the external step must call this each step.
+	bouncon(neq:integer,yl:real,yldot:real)          subroutine
 	# Updates RHS (yldot) for boundary cells
 	# in    neq        number of equations
 	# in    yl(neq)    variables
