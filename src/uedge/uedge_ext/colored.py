@@ -14,15 +14,16 @@ Two storage forms (linsolve.get_linsolve()):
   'sparse' : a scipy.sparse CSC matrix holding only the pattern entries (about 17,800 of 4.2 million for the 10 eV case).
              Solved with splu in newton.solve.
 
-Scope (see PROTOTYPE_PLAN_ext_exmain.md, phase 5): the Te-only system, with iflcore = 0. Every unknown must be a Te
-unknown, so that the Newton vector and the cell list are the same set. Other cases raise NotImplementedError.
+Scope: the Te-only system and the Te+Ti system (istion = 1), with iflcore = 0. Every unknown must be a Te or Ti unknown.
+With iflcore = 1 the pattern gets the electron power-balance row (add_power_row); the ion power row is not implemented yet
+and raises NotImplementedError together with istion = 1. Other cases raise NotImplementedError.
 """
 import numpy as np
 from scipy import sparse as sp
 
 from uedge import bbb, com
 
-from .pattern import build_topology_pattern, colour_from_pattern
+from .pattern import build_topology_pattern_fields, colour_from_pattern, add_power_rows
 from .newton import _resid
 from .linsolve import get_linsolve
 
@@ -30,32 +31,94 @@ _cache = {}
 
 
 def setup():
-    """Cell list, unknown map, pattern and colouring for the current grid. Built once per grid (cached)."""
+    """Cell list, unknown map, pattern and colouring for the current grid. Built once per grid (cached).
+
+    Unknowns: all Te cells first (isteonxy = 1), then all Ti cells (istionxy = 1), so that the Te positions are the
+    first entries of the list (add_power_row and the power-row fill use the Te positions). Te-only: the same as before.
+    """
     neq = int(bbb.neq)
-    key = (neq, int(com.nx), int(com.ny), int(bbb.iflcore))
+    key = (neq, int(com.nx), int(com.ny), int(bbb.iflcore), int(bbb.istion))
     if key in _cache:
         return _cache[key]
-    if int(bbb.iflcore) == 1:
-        raise NotImplementedError('coloured method: the core-power row (iflcore = 1) is phase 5b, not implemented yet')
-    cells = [(ix, iy) for iy in range(int(com.ny) + 2) for ix in range(int(com.nx) + 2)
-             if int(bbb.isteonxy[ix, iy]) == 1]
-    idx = np.array([int(bbb.idxte[ix, iy]) - 1 for ix, iy in cells], dtype=int)
+    rng = [(ix, iy) for iy in range(int(com.ny) + 2) for ix in range(int(com.nx) + 2)]
+    cells_e = [c for c in rng if int(bbb.isteonxy[c[0], c[1]]) == 1]
+    cells_i = [c for c in rng if int(bbb.istionxy[c[0], c[1]]) == 1] if int(bbb.istion) == 1 else []
+    cells = cells_e + cells_i
+    fields = ['e'] * len(cells_e) + ['i'] * len(cells_i)
+    idx = np.array([int(bbb.idxte[c[0], c[1]]) - 1 for c in cells_e]
+                   + [int(bbb.idxti[c[0], c[1]]) - 1 for c in cells_i], dtype=int)
     n = idx.size
     if n != neq or len(set(idx.tolist())) != n or idx.min() != 0 or idx.max() != neq - 1:
-        raise NotImplementedError('coloured method: only the Te-only system (every unknown is a Te unknown) is '
-                                  'implemented; neq = %d, Te cells = %d' % (neq, n))
-    pattern = build_topology_pattern(bbb, cells)
-    colors = colour_from_pattern(pattern)
+        raise NotImplementedError('coloured method: only the Te and Ti unknowns are implemented (every unknown must be '
+                                  'a Te or Ti unknown); neq = %d, Te cells = %d, Ti cells = %d'
+                                  % (neq, len(cells_e), len(cells_i)))
+    pattern = build_topology_pattern_fields(bbb, cells, fields)
+    pr_rows = []
+    cpat = pattern
+    if int(bbb.iflcore) == 1:
+        pr_rows = add_power_rows(bbb, cells, fields, pattern)   # electron and ion power rows, support in the pattern
+        cpat = pattern.copy()
+        for r in pr_rows:
+            cpat[r['row'], :] = False                            # the power rows are left out of the colouring
+    e_rows = [r for r in pr_rows if r['field'] == 'e']
+    pr_row = e_rows[0]['row'] if e_rows else None
+    pr_cols = e_rows[0]['cols'] if e_rows else []
+    colors = colour_from_pattern(cpat)
     data = dict(
         idx=idx,
+        cells=cells,
+        fields=fields,                                           # 'e' (Te) or 'i' (Ti) for each unknown
         pattern=pattern,
-        rows=[np.nonzero(pattern[:, j])[0] for j in range(n)],
+        rows=[np.nonzero(cpat[:, j])[0] for j in range(n)],
         groups=[np.nonzero(colors == c)[0] for c in range(int(colors.max()) + 1)],
         ngroups=int(colors.max()) + 1,
         nnz=int(pattern.sum()),
+        pr_row=pr_row,                                           # electron power row position (None if iflcore 0)
+        pr_cols=pr_cols,                                         # its support columns
+        pr_rows=pr_rows,                                         # all power rows: dict(row, cols, field)
     )
     _cache[key] = data
     return data
+
+
+def _power_rows_values(u, neq, d, su, dl, dc):
+    """Entries of the power-balance rows (iflcore = 1), by the column method on local pandf1 windows, as in
+    tests/common/runner.make_power_row_fill: for each support column of a power row, perturb that unknown (Te or Ti) by
+    UEDGE's dyl, call pandf1 on its own cell only, read the residual of each power row it touches, then restore the
+    window. The base is evaluated once, at dtreal = 1e20 (no time term, see the isbcwdt step in jacobian()).
+    Returns a list of (row position, column position, value)."""
+    idx, cells = d['idx'], d['cells']
+    rows = d['pr_rows']
+    cols_union = sorted(set(k for r in rows for k in r['cols']))
+    yl_save = np.array(bbb.yl, copy=True)
+    dts = bbb.dtreal
+    yl = np.array(u, dtype=float, copy=True)
+    yl[neq] = -1.0                                               # residual flag, as in newton._resid
+    bbb.dtreal = 1e20
+    bbb.yl = yl
+    bbb.pandf1(-1, -1, 0, bbb.neq, 0., bbb.yl, bbb.yldot)
+    base = np.array(bbb.yldot, dtype=float, copy=True)
+    out = []
+    for k in cols_union:
+        ix, iy = cells[k]
+        iv = int(idx[k]) + 1                                     # 1-based index of this unknown, as in UEDGE
+        yold = float(yl[iv - 1])
+        dyl = dl * (abs(yold) + dc / su[iv - 1])
+        yl[iv - 1] = yold + dyl
+        bbb.yl = yl
+        bbb.yldot[:] = base
+        bbb.pandf1(ix, iy, iv, bbb.neq, 0., bbb.yl, bbb.yldot)   # local window only
+        for r in rows:
+            if k in r['cols']:
+                rowiv = int(idx[r['row']])
+                out.append((r['row'], k, (float(bbb.yldot[rowiv]) - float(base[rowiv])) / dyl))
+        yl[iv - 1] = yold
+        bbb.yl = yl
+        bbb.yldot[:] = base
+        bbb.pandf1(ix, iy, iv, bbb.neq, 0., bbb.yl, bbb.yldot)   # restore this window
+    bbb.yl = yl_save
+    bbb.dtreal = dts
+    return out
 
 
 def jacobian(u, neq, F0):
@@ -90,6 +153,28 @@ def jacobian(u, neq, F0):
                 v_list.append(vals)
             else:
                 Jc[r, j] = vals
+    if d['pr_rows']:                                             # power-balance rows, by their own column method
+        n_res += 1                                               # the base call; the windows are local pandf1 calls
+        for rk, k, val in _power_rows_values(u, neq, d, su, dl, dc):
+            if sparse_form:
+                gi_list.append(np.array([idx[rk]]))
+                gj_list.append(np.array([idx[k]], dtype=int))
+                v_list.append(np.array([val]))
+            else:
+                Jc[rk, k] = val
+        if int(bbb.isbcwdt) == 1:
+            # Time term of each power-balance row on its own diagonal (isbcwdt = 1): jac_calc subtracts 1/dtuse there
+            # (bbb/oderhs.m, nksol diagonal rule). The local-window fill above runs at dtreal = 1e20, so it does not
+            # include this term. Sparse duplicates are summed by csc_matrix.
+            for r in d['pr_rows']:
+                rk = r['row']
+                dt_term = -1.0 / float(bbb.dtuse[idx[rk]])
+                if sparse_form:
+                    gi_list.append(np.array([idx[rk]]))
+                    gj_list.append(np.array([idx[rk]], dtype=int))
+                    v_list.append(np.array([dt_term]))
+                else:
+                    Jc[rk, rk] += dt_term
     if sparse_form:
         gi = np.concatenate(gi_list)
         gj = np.concatenate(gj_list)
