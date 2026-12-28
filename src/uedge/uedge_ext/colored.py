@@ -77,6 +77,18 @@ def setup():
         pr_cols=pr_cols,                                         # its support columns
         pr_rows=pr_rows,                                         # all power rows: dict(row, cols, field)
     )
+    # Per-group index arrays for the vectorised assembly in jacobian() (28 Dec 2026). Within one colour group no two
+    # columns read the same row, so all entries of a group can be computed in one step. Built once per grid.
+    gdata = []
+    for cols in data['groups']:
+        rpos = [data['rows'][j] for j in cols]                   # row positions (unknown list) of each column
+        cnt = np.array([r.size for r in rpos], dtype=int)
+        rposA = np.concatenate(rpos).astype(int)
+        cposA = np.repeat(np.asarray(cols, dtype=int), cnt)      # column position of each entry
+        kposA = np.repeat(np.arange(len(cols), dtype=int), cnt) # position of the column within the group (for h)
+        gdata.append(dict(ucols=idx[cols], rpos=rposA, cpos=cposA, kpos=kposA,
+                          rowidx=idx[rposA], gi=idx[rposA], gj=idx[cposA]))
+    data['gdata'] = gdata
     _cache[key] = data
     return data
 
@@ -136,23 +148,21 @@ def jacobian(u, neq, F0):
         Jc = np.zeros((n, n))
     gi_list, gj_list, v_list = [], [], []
     n_res = 0
-    for cols in d['groups']:
-        ucols = idx[cols]
+    for g in d['gdata']:
+        ucols = g['ucols']
         yold = u[ucols]
         h = dl * (np.abs(yold) + dc / su[ucols])
         up = np.array(u, dtype=float, copy=True)
         up[ucols] = yold + h
         Fp = _resid(up, neq)
         n_res += 1
-        for k, j in enumerate(cols):
-            r = rows[j]
-            vals = (Fp[idx[r]] - F0[idx[r]]) / h[k]
-            if sparse_form:
-                gi_list.append(idx[r])
-                gj_list.append(np.full(r.size, idx[j], dtype=int))
-                v_list.append(vals)
-            else:
-                Jc[r, j] = vals
+        vals = (Fp[g['rowidx']] - F0[g['rowidx']]) / h[g['kpos']]    # all entries of the group at once
+        if sparse_form:
+            gi_list.append(g['gi'])
+            gj_list.append(g['gj'])
+            v_list.append(vals)
+        else:
+            Jc[g['rpos'], g['cpos']] = vals
     if d['pr_rows']:                                             # power-balance rows, by their own column method
         n_res += 1                                               # the base call; the windows are local pandf1 calls
         for rk, k, val in _power_rows_values(u, neq, d, su, dl, dc):

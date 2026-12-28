@@ -88,8 +88,9 @@ c ... Save initial time and set accumulated times to zero.
       ttotjf = 0.
       ttimpfe = 0.
       ttimpjf = 0.
-      ttmatfac = 0.
-      ttmatsol = 0.
+c     28 Dec 2026: ttmatfac and ttmatsol are no longer reset here. They are
+c     cumulative like ttnkjac, so the Python profile sees the whole march
+c     (a reset at each exmain call zeroed them on the last, dtreal = 1e20 call).
       ttjstor = 0.
       ttjrnorm = 0.
       ttjreorder = 0.
