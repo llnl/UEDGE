@@ -14,16 +14,17 @@ Two storage forms (linsolve.get_linsolve()):
   'sparse' : a scipy.sparse CSC matrix holding only the pattern entries (about 17,800 of 4.2 million for the 10 eV case).
              Solved with splu in newton.solve.
 
-Scope: the Te-only system and the Te+Ti system (istion = 1), with iflcore = 0. Every unknown must be a Te or Ti unknown.
-With iflcore = 1 the pattern gets the electron power-balance row (add_power_row); the ion power row is not implemented yet
-and raises NotImplementedError together with istion = 1. Other cases raise NotImplementedError.
+Scope: unknowns Te, Ti, ni and up, with one ion species and one momentum equation, single null. Every unknown must be
+one of these. With iflcore = 1 the electron and ion power-balance rows are added (add_power_rows); this is implemented
+for Te and Ti only. With up unknowns and com.isnonog = 1 the up rows get a wider stencil (add_up_nonorthog); up with
+isnonog = 0 uses the 9-point pattern and is untested. Other cases raise NotImplementedError.
 """
 import numpy as np
 from scipy import sparse as sp
 
 from uedge import bbb, com
 
-from .pattern import build_topology_pattern_fields, colour_from_pattern, add_power_rows
+from .pattern import build_topology_pattern_fields, colour_from_pattern, add_power_rows, add_up_nonorthog
 from .newton import _resid
 from .linsolve import get_linsolve
 
@@ -33,26 +34,42 @@ _cache = {}
 def setup():
     """Cell list, unknown map, pattern and colouring for the current grid. Built once per grid (cached).
 
-    Unknowns: all Te cells first (isteonxy = 1), then all Ti cells (istionxy = 1), so that the Te positions are the
-    first entries of the list (add_power_row and the power-row fill use the Te positions). Te-only: the same as before.
+    Unknowns: all Te cells first (isteonxy = 1), then Ti, ni and up, so that the Te positions are the first entries of
+    the list (the power-row code uses them). Te-only and Te+Ti: the same order as before.
     """
     neq = int(bbb.neq)
-    key = (neq, int(com.nx), int(com.ny), int(bbb.iflcore), int(bbb.istion))
+    nxpt = int(com.nxpt)
+    key = (neq, int(com.nx), int(com.ny), int(bbb.iflcore), int(bbb.isteon), int(bbb.istion),
+           int(bbb.isnion[0]), int(bbb.isupon[0]), int(com.isnonog), nxpt,
+           int(com.ixpt1[0]), int(com.ixpt2[0]), int(com.iysptrx1[0]))
     if key in _cache:
         return _cache[key]
     rng = [(ix, iy) for iy in range(int(com.ny) + 2) for ix in range(int(com.nx) + 2)]
-    cells_e = [c for c in rng if int(bbb.isteonxy[c[0], c[1]]) == 1]
+    cells_e = [c for c in rng if int(bbb.isteonxy[c[0], c[1]]) == 1] if int(bbb.isteon) == 1 else []
     cells_i = [c for c in rng if int(bbb.istionxy[c[0], c[1]]) == 1] if int(bbb.istion) == 1 else []
-    cells = cells_e + cells_i
-    fields = ['e'] * len(cells_e) + ['i'] * len(cells_i)
+    cells_n = [c for c in rng if int(bbb.isnionxy[c[0], c[1], 0]) == 1] if int(bbb.isnion[0]) == 1 else []
+    cells_u = [c for c in rng if int(bbb.isuponxy[c[0], c[1], 0]) == 1] if int(bbb.isupon[0]) == 1 else []
+    if (cells_n or cells_u) and (int(com.nisp) != 1 or int(com.nusp) != 1):
+        raise NotImplementedError('coloured method: ni and up are implemented for one ion species and one momentum '
+                                  'equation only; nisp = %d, nusp = %d' % (int(com.nisp), int(com.nusp)))
+    if cells_u and nxpt != 1:
+        raise NotImplementedError('coloured method: up is implemented for a single X-point only; nxpt = %d' % nxpt)
+    if (cells_n or cells_u) and int(bbb.iflcore) == 1:
+        raise NotImplementedError('coloured method: iflcore = 1 is not implemented with ni or up unknowns')
+    cells = cells_e + cells_i + cells_n + cells_u
+    fields = ['e'] * len(cells_e) + ['i'] * len(cells_i) + ['n'] * len(cells_n) + ['u'] * len(cells_u)
     idx = np.array([int(bbb.idxte[c[0], c[1]]) - 1 for c in cells_e]
-                   + [int(bbb.idxti[c[0], c[1]]) - 1 for c in cells_i], dtype=int)
+                   + [int(bbb.idxti[c[0], c[1]]) - 1 for c in cells_i]
+                   + [int(bbb.idxn[c[0], c[1], 0]) - 1 for c in cells_n]
+                   + [int(bbb.idxu[c[0], c[1], 0]) - 1 for c in cells_u], dtype=int)
     n = idx.size
     if n != neq or len(set(idx.tolist())) != n or idx.min() != 0 or idx.max() != neq - 1:
-        raise NotImplementedError('coloured method: only the Te and Ti unknowns are implemented (every unknown must be '
-                                  'a Te or Ti unknown); neq = %d, Te cells = %d, Ti cells = %d'
-                                  % (neq, len(cells_e), len(cells_i)))
+        raise NotImplementedError('coloured method: every unknown must be a Te, Ti, ni or up unknown; neq = %d, '
+                                  'Te cells = %d, Ti cells = %d, ni cells = %d, up cells = %d'
+                                  % (neq, len(cells_e), len(cells_i), len(cells_n), len(cells_u)))
     pattern = build_topology_pattern_fields(bbb, cells, fields)
+    if cells_u and int(com.isnonog) == 1:
+        add_up_nonorthog(bbb, cells, fields, pattern)
     pr_rows = []
     cpat = pattern
     if int(bbb.iflcore) == 1:
@@ -67,7 +84,7 @@ def setup():
     data = dict(
         idx=idx,
         cells=cells,
-        fields=fields,                                           # 'e' (Te) or 'i' (Ti) for each unknown
+        fields=fields,                                           # 'e' (Te), 'i' (Ti), 'n' (ni) or 'u' (up)
         pattern=pattern,
         rows=[np.nonzero(cpat[:, j])[0] for j in range(n)],
         groups=[np.nonzero(colors == c)[0] for c in range(int(colors.max()) + 1)],

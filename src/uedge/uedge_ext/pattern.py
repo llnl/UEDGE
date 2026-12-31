@@ -2,7 +2,8 @@
 
 Copied from tests/common/src/topo_pattern.py and solver/jac_colour.py, so that the package does not import from the
 tests. Covers the Te-only case with iflcore = 0, and with iflcore = 1 through add_power_row (the global power-balance row).
-From 26 Dec 2026 also the Te+Ti unknowns (build_topology_pattern_fields). The ion power row is not added yet.
+From 26 Dec 2026 also the Te+Ti unknowns (build_topology_pattern_fields) and both power rows (add_power_rows).
+From 30 Dec 2026 also the ni and up unknowns, with add_up_nonorthog for the non-orthogonal grid.
 
 Pattern[i, j] = True means the equation of cell i may depend on the unknown in cell j. The pattern uses the cut-aware
 neighbour tables of UEDGE (bbb.ixm1, bbb.ixp1, bbb.iym1a, bbb.iyp1a): each cell is coupled to itself, its four face
@@ -50,6 +51,47 @@ def build_topology_pattern_fields(bbb, cells, fields):
                 if j is not None:
                     pattern[k, j] = True
     return pattern
+
+
+def add_up_nonorthog(bbb, cells, fields, pattern):
+    """Non-orthogonal grid (com.isnonog = 1), single null: the couplings of the up rows outside the 9-point pattern,
+    added in place (30 Dec 2026, Ni+Up; KB/stencil/stencil_note.md). fields[k]: 'n' (ni) or 'u' (up).
+
+    1. Every up row gets ni two cells to the east (cut-aware), rows iy-1..iy+1: the momentum equation uses uu(ix+1),
+       which holds vytan(ix+1), which depends on ni at ix+2.
+    2. The up rows at the X-point (ix = ixpt1 or ixpt2, iy = iysptrx or iysptrx+1) get further ni and up entries, from
+       the isnfmiy = 1 X-point momentum flux and from the cut connectivity. These were read from the diagnostic
+       tests/tok_ni_up/diag_pattern_ni_up.py on one grid (58 x 32); offsets are plain index offsets."""
+    from uedge import com
+    pos = {(c, f): k for k, (c, f) in enumerate(zip(cells, fields))}
+
+    def add(row, cell, field):
+        j = pos.get((cell, field))
+        if j is not None:
+            pattern[row, j] = True
+
+    for k, ((ix, iy), f) in enumerate(zip(cells, fields)):
+        if f != 'u':
+            continue
+        for jy in (int(bbb.iym1a[ix, iy]), iy, int(bbb.iyp1a[ix, iy])):
+            add(k, (int(bbb.ixp1[int(bbb.ixp1[ix, jy]), jy]), jy), 'n')
+
+    x1, x2 = int(com.ixpt1[0]), int(com.ixpt2[0])
+    s = int(com.iysptrx1[0])
+    for p, q in ((x1, x2), (x2, x1)):
+        extra = {
+            s:     {'n': [(p + 1, s), (q, s), (q, s + 1), (q + 1, s + 1), (q + 2, s + 1)],
+                    'u': [(q, s), (q, s + 1), (q + 1, s + 1)]},
+            s + 1: {'n': [(p + 1, s), (p + 2, s), (q, s), (q, s + 1), (q + 1, s + 1)],
+                    'u': [(p + 1, s), (q, s), (q, s + 1)]},
+        }
+        for iy, by_field in extra.items():
+            row = pos.get(((p, iy), 'u'))
+            if row is None:
+                continue
+            for field, cols in by_field.items():
+                for cell in cols:
+                    add(row, cell, field)
 
 
 def add_power_row(bbb, cells, pattern):
